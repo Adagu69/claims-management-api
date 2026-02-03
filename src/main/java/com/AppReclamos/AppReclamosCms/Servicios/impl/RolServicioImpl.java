@@ -20,4 +20,9 @@ public class RolServicioImpl implements IRolServicio {
     public List<Roles> listarRoles() {
         return rolRepositorios.findAll();
     }
+
+    @Override
+    public Roles obtenerPorId(Integer id) {
+        return rolRepositorios.findById(id).orElse(null);
+    }
 }

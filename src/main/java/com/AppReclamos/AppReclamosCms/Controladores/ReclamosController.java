@@ -2,6 +2,7 @@ package com.AppReclamos.AppReclamosCms.Controladores;
 
 import com.AppReclamos.AppReclamosCms.Modelos.*;
 import com.AppReclamos.AppReclamosCms.Modelos.Enums.*;
+import com.AppReclamos.AppReclamosCms.Modelos.dto.ApiResponse;
 import com.AppReclamos.AppReclamosCms.Servicios.interfaces.IReclamosServicios;
 import com.AppReclamos.AppReclamosCms.Servicios.impl.ReporteTramaServicio;
 import com.AppReclamos.AppReclamosCms.Utils.ExcelGenerator;
@@ -9,33 +10,28 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.stereotype.Controller;
-import org.springframework.ui.Model;
-import org.springframework.validation.BindingResult;
-import org.springframework.validation.FieldError;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
-import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Optional;
-import java.util.stream.Collectors;
+import java.util.Map;
 
 
-@Controller
-@RequestMapping("/admin/reclamos")
+@RestController
+@RequestMapping("/api/admin/reclamos")
 @RequiredArgsConstructor
+@CrossOrigin(origins = "*", maxAge = 3600)
 public class ReclamosController {
 
     private final IReclamosServicios reclamosSvc;
@@ -43,68 +39,45 @@ public class ReclamosController {
 
     private static final Logger log = LoggerFactory.getLogger(ReclamosController.class);
 
-    private void addEnumsToModel(Model model) {
-        model.addAttribute("estadosEnum", EstadoReclamo.values());
-        model.addAttribute("etapasEnum", GestionEtapa.values());
-        model.addAttribute("tiposDeclaranteEnum", TipoDeclarante.values());
-        // ... (otros enums si los hubiera)
+    /**
+     * Obtiene los valores de los enums para los formularios del frontend
+     */
+    @GetMapping("/enums")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getEnums() {
+        Map<String, Object> enums = new HashMap<>();
+        enums.put("estados", EstadoReclamo.values());
+        enums.put("etapas", GestionEtapa.values());
+        enums.put("tiposDeclarante", TipoDeclarante.values());
+        return ResponseEntity.ok(ApiResponse.success(enums));
     }
 
-    // --- (Los métodos GET como listar, nuevo, editar se mantienen igual) ---
+    /**
+     * Lista todos los reclamos con filtros opcionales
+     */
     @GetMapping
-    public String listar(
+    public ResponseEntity<ApiResponse<List<ReclamoTablaDTO>>> listar(
             @RequestParam(defaultValue = "TODOS") String estado,
-            @RequestParam(defaultValue = "TODO")  String buscarPor,
-            @RequestParam(defaultValue = "")      String query,
-            @RequestParam(required = false)       Integer anio,
-            @RequestParam(required = false)       Integer mes,
-            Model model) {
+            @RequestParam(defaultValue = "TODO") String buscarPor,
+            @RequestParam(defaultValue = "") String query,
+            @RequestParam(required = false) Integer anio,
+            @RequestParam(required = false) Integer mes) {
 
         List<ReclamoTablaDTO> reclamos = reclamosSvc.buscarFiltrado(estado, buscarPor, query, anio, mes);
-        model.addAttribute("reclamos", reclamos);
-        model.addAttribute("estado", estado);
-        model.addAttribute("buscarPor", buscarPor);
-        model.addAttribute("query", query);
-        model.addAttribute("anio", anio);
-        model.addAttribute("mes", mes);
-        addEnumsToModel(model);
-        return "ADMIN/reclamos";
+        return ResponseEntity.ok(ApiResponse.success(reclamos));
     }
 
-    @GetMapping("/nuevo")
-    public String nuevo(Model model) {
-        // 1. Creamos un DTO vacío. Los campos 'presentante' y 'afectado'
-        //    ya deberían estar inicializados dentro del constructor de ReclamoDTO.
-        ReclamoDTO dto = new ReclamoDTO();
-
-        // 2. ¡Se eliminan las líneas que usaban getPersonas()!
-        // dto.getPersonas().add(new PersonaReclamoDTO()); <--- Eliminado
-        // dto.getPersonas().add(new PersonaReclamoDTO()); <--- Eliminado
-
-        // 3. La inicialización de otras listas se mantiene si es necesaria.
-        dto.getDetalles().add(new DetalleReclamoDTO());
-        dto.setGestion(new GestionReclamoDTO());
-        dto.getResultados().add(new ResultadoNotificacionDTO());
-
-        // 4. Pasamos el DTO al modelo
-        model.addAttribute("reclamo", dto);
-        model.addAttribute("title", "Nuevo Reclamo");
-        addEnumsToModel(model);
-        return "ADMIN/reclamos-form";
-    }
-
-
-    @GetMapping("/editar/{id}")
-    public String editar(@PathVariable Integer id, Model model, RedirectAttributes redir) {
+    /**
+     * Obtiene un reclamo por ID
+     */
+    @GetMapping("/{id}")
+    public ResponseEntity<ApiResponse<ReclamoDTO>> obtenerPorId(@PathVariable Integer id) {
         ReclamoDTO dto = reclamosSvc.buscarPorId(id);
         if (dto == null) {
-            redir.addFlashAttribute("error", "El reclamo con ID " + id + " no existe.");
-            return "redirect:/admin/reclamos";
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(ApiResponse.error("El reclamo con ID " + id + " no existe."));
         }
 
-        // --- REFUERZO CLAVE ---
-        // Nos aseguramos de que 'presentante' y 'afectado' nunca sean nulos
-        // para evitar un NullPointerException en Thymeleaf.
+        // Refuerzo: asegurar que presentante y afectado no sean nulos
         if (dto.getPresentante() == null) {
             dto.setPresentante(new PersonaReclamoDTO());
             log.warn("El reclamo con ID {} no tenía presentante. Se inicializó uno nuevo.", id);
@@ -113,88 +86,98 @@ public class ReclamosController {
             dto.setAfectado(new PersonaReclamoDTO());
             log.warn("El reclamo con ID {} no tenía afectado. Se inicializó uno nuevo.", id);
         }
-        // ... (Tu lógica para asegurar listas mínimas para detalles, etc., se mantiene) ...
 
-        model.addAttribute("reclamo", dto);
-        model.addAttribute("title", "Editar Reclamo");
-        addEnumsToModel(model);
-        return "ADMIN/reclamos-form";
+        return ResponseEntity.ok(ApiResponse.success(dto));
     }
 
-    @PostMapping("/guardar")
-    public String save(@Valid @ModelAttribute("reclamo") ReclamoDTO reclamo,
-                       BindingResult br,
-                       Model model,
-                       RedirectAttributes redir) {
+    /**
+     * Obtiene la estructura para un nuevo reclamo
+     */
+    @GetMapping("/nuevo")
+    public ResponseEntity<ApiResponse<ReclamoDTO>> getNuevoReclamo() {
+        ReclamoDTO dto = new ReclamoDTO();
+        dto.getDetalles().add(new DetalleReclamoDTO());
+        dto.setGestion(new GestionReclamoDTO());
+        dto.getResultados().add(new ResultadoNotificacionDTO());
+        return ResponseEntity.ok(ApiResponse.success(dto));
+    }
 
-        // --- REFUERZO DE VALIDACIÓN ---
-        // La validación se mantiene, ya que @Valid en el DTO principal debería
-        // activar la validación en cascada para 'presentante' y 'afectado' (si están anotados con @Valid).
-        if (br.hasErrors()) {
-            log.error("Errores de validación encontrados: {}", br.getAllErrors());
-
-            // La lógica para manejar errores ya es robusta y se mantiene.
-            addEnumsToModel(model);
-
-            model.addAttribute("title", reclamo.getIdReclamo() != null ? "Editar Reclamo" : "Nuevo Reclamo");
-
-            List<String> globalErrors = br.getGlobalErrors().stream()
-                    .map(err -> err.getDefaultMessage())
-                    .collect(Collectors.toList());
-            model.addAttribute("globalErrors", globalErrors);
-
-            return "ADMIN/reclamos-form";
-        }
-
-        // --- REFUERZO DE LÓGICA DE GUARDADO ---
+    /**
+     * Guarda un nuevo reclamo o actualiza uno existente
+     */
+    @PostMapping
+    public ResponseEntity<ApiResponse<ReclamoDTO>> guardar(@Valid @RequestBody ReclamoDTO reclamo) {
         try {
             ReclamoDTO reclamoGuardado = reclamosSvc.guardarDesdeDTO(reclamo);
             log.info("Reclamo guardado exitosamente con ID: {}", reclamoGuardado.getIdReclamo());
-            redir.addFlashAttribute("success", "Reclamo guardado correctamente. Ahora, puede añadir las medidas adoptadas.");
-            // Redireccionamos a una página de medidas (si existe) o a la lista principal.
-            return "redirect:/admin/medidas/reclamo/" + reclamoGuardado.getIdReclamo();
+            
+            String mensaje = reclamo.getIdReclamo() != null 
+                    ? "Reclamo actualizado correctamente" 
+                    : "Reclamo creado correctamente";
+            
+            return ResponseEntity.status(HttpStatus.CREATED)
+                    .body(ApiResponse.success(mensaje, reclamoGuardado));
         } catch (Exception e) {
-            // Capturamos cualquier error inesperado del servicio.
             log.error("Error al guardar el reclamo: ", e);
-            redir.addFlashAttribute("error", "Ocurrió un error inesperado al guardar el reclamo.");
-            // Si falla, lo devolvemos al formulario de edición (si tiene ID) o al de nuevo.
-            if (reclamo.getIdReclamo() != null) {
-                return "redirect:/admin/reclamos/editar/" + reclamo.getIdReclamo();
-            }
-            return "redirect:/admin/reclamos/nuevo";
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(ApiResponse.error("Error al guardar el reclamo: " + e.getMessage()));
         }
     }
 
-    @GetMapping("/eliminar/{id}")
-    public String eliminarReclamo(@PathVariable Integer id, RedirectAttributes attributes) {
+    /**
+     * Actualiza un reclamo existente
+     */
+    @PutMapping("/{id}")
+    public ResponseEntity<ApiResponse<ReclamoDTO>> actualizar(
+            @PathVariable Integer id,
+            @Valid @RequestBody ReclamoDTO reclamo) {
+        
+        ReclamoDTO existente = reclamosSvc.buscarPorId(id);
+        if (existente == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(ApiResponse.error("El reclamo con ID " + id + " no existe."));
+        }
+        
+        reclamo.setIdReclamo(id);
+        return guardar(reclamo);
+    }
+
+    /**
+     * Elimina un reclamo
+     */
+    @DeleteMapping("/{id}")
+    public ResponseEntity<ApiResponse<Void>> eliminar(@PathVariable Integer id) {
         try {
+            ReclamoDTO existente = reclamosSvc.buscarPorId(id);
+            if (existente == null) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                        .body(ApiResponse.error("El reclamo con ID " + id + " no existe."));
+            }
+            
             reclamosSvc.eliminarPorId(id);
             log.info("Reclamo con ID {} eliminado correctamente.", id);
-            attributes.addFlashAttribute("success", "Reclamo eliminado correctamente.");
+            return ResponseEntity.ok(ApiResponse.success("Reclamo eliminado correctamente"));
         } catch (Exception e) {
-            // --- REFUERZO DE MANEJO DE ERRORES ---
-            // Capturamos errores específicos si es posible (ej. si el reclamo no se puede borrar por FK).
             log.error("Error al intentar eliminar el reclamo con ID {}: ", id, e);
-            attributes.addFlashAttribute("error", "Error al eliminar el reclamo. Es posible que tenga datos asociados.");
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(ApiResponse.error("Error al eliminar el reclamo. Es posible que tenga datos asociados."));
         }
-        return "redirect:/admin/reclamos";
     }
 
+    /**
+     * Exporta los reclamos a Excel
+     */
     @GetMapping("/exportar")
     public ResponseEntity<InputStreamResource> exportarReclamosAExcel(
             @RequestParam(defaultValue = "TODOS") String estado,
-            @RequestParam(defaultValue = "TODO")  String buscarPor,
-            @RequestParam(defaultValue = "")      String query,
-            @RequestParam(required = false)       Integer anio,
-            @RequestParam(required = false)       Integer mes) throws IOException {
+            @RequestParam(defaultValue = "TODO") String buscarPor,
+            @RequestParam(defaultValue = "") String query,
+            @RequestParam(required = false) Integer anio,
+            @RequestParam(required = false) Integer mes) throws IOException {
 
-        // 1. Obtener los datos filtrados (reutilizamos la lógica existente)
         List<ReclamoTablaDTO> reclamos = reclamosSvc.buscarFiltrado(estado, buscarPor, query, anio, mes);
-
-        // 2. Generar el archivo Excel en memoria
         ByteArrayInputStream in = ExcelGenerator.reclamosToExcel(reclamos);
 
-        // 3. Preparar la respuesta HTTP para la descarga
         HttpHeaders headers = new HttpHeaders();
         String fecha = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
         headers.add("Content-Disposition", "attachment; filename=reclamos_" + fecha + ".xlsx");
@@ -202,28 +185,34 @@ public class ReclamosController {
         return ResponseEntity
                 .ok()
                 .headers(headers)
+                .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
                 .body(new InputStreamResource(in));
     }
 
-
+    /**
+     * Importa reclamos desde un archivo Excel
+     */
     @PostMapping("/importar")
-    public String importarReclamosDesdeExcel(@RequestParam("archivoExcel") MultipartFile file, RedirectAttributes redirectAttributes) {
+    public ResponseEntity<ApiResponse<Void>> importarReclamosDesdeExcel(@RequestParam("archivo") MultipartFile file) {
         if (file.isEmpty()) {
-            redirectAttributes.addFlashAttribute("error", "Por favor, seleccione un archivo para subir.");
-            return "redirect:/admin/reclamos";
+            return ResponseEntity.badRequest()
+                    .body(ApiResponse.error("Por favor, seleccione un archivo para subir."));
         }
 
         try {
             reclamosSvc.procesarTrama(file);
-            redirectAttributes.addFlashAttribute("success", "Trama de reclamos procesada exitosamente.");
+            log.info("Trama de reclamos procesada exitosamente");
+            return ResponseEntity.ok(ApiResponse.success("Trama de reclamos procesada exitosamente."));
         } catch (Exception e) {
-            redirectAttributes.addFlashAttribute("error", "Error al procesar el archivo: " + e.getMessage());
-            e.printStackTrace(); // Es bueno ver el error completo en la consola del servidor
+            log.error("Error al procesar el archivo: ", e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(ApiResponse.error("Error al procesar el archivo: " + e.getMessage()));
         }
-
-        return "redirect:/admin/reclamos";
     }
 
+    /**
+     * Genera un archivo TXT con la trama de reclamos
+     */
     @GetMapping("/generarTrama")
     public ResponseEntity<ByteArrayResource> generarTramaTxt(
             @RequestParam(value = "estado", defaultValue = "TODOS") String estado,

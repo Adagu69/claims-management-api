@@ -31,3 +31,22 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Logs ###
+*.log
+logs/
+
+### OS Files ###
+.DS_Store
+Thumbs.db
+
+### Environment files ###
+.env
+.env.local
+.env.*.local
+
+### Frontend templates (no longer needed for pure API) ###
+# Uncomment if you want to ignore old templates
+# src/main/resources/templates/
+# src/main/resources/static/
+
